@@ -1,0 +1,272 @@
+{
+  "id": "EastWorks",
+  "posts": [
+    {
+      "id": "Gate",
+      "label": "东闸入口",
+      "allowWait": true
+    },
+    {
+      "id": "Stone",
+      "label": "石碑平台",
+      "allowWait": true
+    },
+    {
+      "id": "Bank",
+      "label": "西岸出口",
+      "allowWait": false
+    },
+    {
+      "id": "Bypass",
+      "label": "旧堤回车点",
+      "allowWait": true
+    },
+    {
+      "id": "Sill",
+      "label": "界石狭道",
+      "allowWait": false
+    }
+  ],
+  "reaches": [
+    {
+      "id": "Main",
+      "from": "Gate",
+      "to": "Stone",
+      "custodian": "KeeperA",
+      "duration": 5,
+      "capacity": 6,
+      "assisted": true,
+      "purposes": [
+        "survey",
+        "inspection"
+      ],
+      "openings": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ]
+    },
+    {
+      "id": "StoneBank",
+      "from": "Stone",
+      "to": "Bank",
+      "custodian": "KeeperB",
+      "duration": 7,
+      "capacity": 6,
+      "assisted": true,
+      "purposes": [
+        "survey",
+        "inspection"
+      ],
+      "openings": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ]
+    },
+    {
+      "id": "BankLoop",
+      "from": "Stone",
+      "to": "Gate",
+      "custodian": "KeeperB",
+      "duration": 9,
+      "capacity": 5,
+      "assisted": true,
+      "purposes": [
+        "inspection"
+      ],
+      "openings": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ]
+    },
+    {
+      "id": "Alternate",
+      "from": "Gate",
+      "to": "Bypass",
+      "custodian": "KeeperC",
+      "duration": 10,
+      "capacity": 7,
+      "assisted": true,
+      "purposes": [
+        "survey",
+        "inspection"
+      ],
+      "openings": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ]
+    },
+    {
+      "id": "BypassBank",
+      "from": "Bypass",
+      "to": "Bank",
+      "custodian": "KeeperC",
+      "duration": 8,
+      "capacity": 7,
+      "assisted": true,
+      "purposes": [
+        "survey",
+        "inspection"
+      ],
+      "openings": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ]
+    },
+    {
+      "id": "SillGuide",
+      "from": "Bypass",
+      "to": "Stone",
+      "custodian": "KeeperC",
+      "duration": 9,
+      "capacity": 3,
+      "assisted": false,
+      "purposes": [
+        "survey"
+      ],
+      "openings": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ]
+    },
+    {
+      "id": "DrySill",
+      "from": "Gate",
+      "to": "Sill",
+      "custodian": "KeeperA",
+      "duration": 3,
+      "capacity": 3,
+      "assisted": false,
+      "purposes": [
+        "survey"
+      ],
+      "openings": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ]
+    },
+    {
+      "id": "SillBank",
+      "from": "Sill",
+      "to": "Bank",
+      "custodian": "KeeperA",
+      "duration": 3,
+      "capacity": 3,
+      "assisted": false,
+      "purposes": [
+        "survey"
+      ],
+      "openings": [
+        {
+          "start": 120,
+          "end": 10000
+        }
+      ]
+    }
+  ],
+  "escorts": [
+    {
+      "id": "EastGuide",
+      "principals": [
+        "GuideA"
+      ],
+      "reaches": [
+        "Main",
+        "StoneBank",
+        "BankLoop",
+        "Alternate",
+        "BypassBank",
+        "SillGuide",
+        "DrySill",
+        "SillBank"
+      ],
+      "modes": [
+        "walk",
+        "assisted"
+      ],
+      "availability": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ],
+      "maximumParty": 9
+    },
+    {
+      "id": "TrackGuide",
+      "principals": [
+        "GuideB"
+      ],
+      "reaches": [
+        "Main",
+        "StoneBank",
+        "BankLoop",
+        "Alternate",
+        "BypassBank",
+        "SillGuide"
+      ],
+      "modes": [
+        "walk",
+        "assisted"
+      ],
+      "availability": [
+        {
+          "start": 0,
+          "end": 10000
+        }
+      ],
+      "maximumParty": 9
+    }
+  ],
+  "principals": [
+    {
+      "id": "CrewA",
+      "role": "crew"
+    },
+    {
+      "id": "CrewB",
+      "role": "crew"
+    },
+    {
+      "id": "CrewC",
+      "role": "crew"
+    },
+    {
+      "id": "KeeperA",
+      "role": "custodian"
+    },
+    {
+      "id": "KeeperB",
+      "role": "custodian"
+    },
+    {
+      "id": "KeeperC",
+      "role": "custodian"
+    },
+    {
+      "id": "Dispatch",
+      "role": "dispatcher"
+    },
+    {
+      "id": "GuideA",
+      "role": "escort"
+    },
+    {
+      "id": "GuideB",
+      "role": "escort"
+    }
+  ]
+}
