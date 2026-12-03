@@ -24,11 +24,13 @@
 
 所有变更通过 `POST /commands` 发送 `{operation,actor,key,at,input}`。操作者和键共同限定幂等范围。失败操作不改变时钟、容量、通知或台账。成功的变更与回执在一个 SQLite 事务内提交。
 
-1. 踏勘队用 `hold` 提交 `request,expiresIn`，在到期或出发前获得临时占位。涉及的路段管理人按 `case,revision` 分别 `confirm`，调度员据此 `issue`。
-2. 路段管理人或调度员可以 `announce` 一次临时封闭，材料包含 `id,reach,start,end,reason`。封闭影响仍要经过的路段。未出发方案进入暂停，已占用的现场仍保留出入记录。用 `lift` 和封闭 `id` 解除后，调度员通过 `recover` 和 `case,revision,expiresIn` 重新占位，旧签发凭证仍可查证。有效申请在进入现场前可由相关人员用 `cancel` 撤销。
-3. 引导员凭 `case,revision,digest` 在计划开始分钟 `checkIn`。按路段序号 `leg` 从 0 开始登记 `enter` 和 `leave`。进入需要与计划分钟一致并通过现场容量检查，退出以实际时间记账。封闭影响途中人员时可以登记退出。清空现场后用 `finish` 交接，按 `disposition` 记录正常完成或在实际到达的站点提前结束，提前结束须附 `note`。当错过后续预约时，可以记录实际退出并提前结束。
-4. 申请人或引导员可用 `observe` 留下观察，包含 `case,revision,id,post,visit,category,severity,note,refs`。到访序号来自实际通行，紧急观察须提供附件的媒体类型和指纹。管理人通过 `review` 写入 `observation,result,note`。访问过的经停点需有已接受的记录，所有紧急记录须被复核通过。调度员完成现场交接后可 `seal`。凭单的完整或部分结论来自交接结果，普通待跟进记录可继续在凭单列示。
-5. 变更产生个人通知，可用 `acknowledge` 提交 `delivery` 编号确认到达。确认通知与同意路线分开。
+1. 踏勘队用 `hold` 提交 `request,expiresIn`，在到期或出发前获得临时占位。涉及的路段管理人按 `case,revision` 分别 `confirm`，调度员据此 `issue`。需要主备两条路线时用 `holdFork` 提交同一 `request` 加 `branches`（恰好两支，各含 `id,condition,via`），一次获得可兑现的主备占位：共同入口与回程在两支间复用，确认分为许可级（共同路段）和分支级（各自专属角落、引导和时段）。
+2. 主备许可在签发前只锁定共同路段，本队人数在同一通行段同一时段只占一次；专属角落、引导人员和时段在 `issue` 后才计入。签发时按每种通知条件模拟各队实际会走的分支：两支不同队伍的雨备若会在同一种通知下争用同一段容量或同一引导人，第二张许可被 `conditional-conflict` 拒绝，并给出情景、路段和涉及队伍。只命中一个分岔的封闭通知只阻断该分支（`blockingClosures`），另一支仍可选择，整单不进入暂停；命中共用路段或全部有效分支才暂停。主备许可不接受整条 `recover`，须撤销重申或在出发时选支。
+3. 路段管理人或调度员可以 `announce` 一次临时封闭，材料包含 `id,reach,start,end,reason`。封闭影响仍要经过的路段。未出发方案进入暂停，已占用的现场仍保留出入记录。用 `lift` 和封闭 `id` 解除后，调度员通过 `recover` 和 `case,revision,expiresIn` 重新占位，旧签发凭证仍可查证。有效申请在进入现场前可由相关人员用 `cancel` 撤销。
+4. 主备许可在出发前由调度员或分支引导员用 `select` 提交 `case,revision,branch,evidence,reason`（条件分支另附 `notice`）现场选定：`evidence` 为证明条件成立的现场记录指纹，条件分支的 `notice` 必须仍有效且阻断所避开的另一支。选定后未选分支立即 `released`，其时段马上可由调度员安排给新队伍；同一凭证重复提交相反选择返回 `branch-already-chosen`。签到前必须已选定分支，随后 `checkIn`、`enter`、`leave`、`finish` 只沿兑现的一支办理。原许可始终可查明两支承诺、条件依据和最终兑现分支。
+5. 引导员凭 `case,revision,digest` 在计划开始分钟 `checkIn`。按路段序号 `leg` 从 0 开始登记 `enter` 和 `leave`。进入需要与计划分钟一致并通过现场容量检查，退出以实际时间记账。封闭影响途中人员时可以登记退出。清空现场后用 `finish` 交接，按 `disposition` 记录正常完成或在实际到达的站点提前结束，提前结束须附 `note`。当错过后续预约时，可以记录实际退出并提前结束。
+6. 申请人或引导员可用 `observe` 留下观察，包含 `case,revision,id,post,visit,category,severity,note,refs`。到访序号来自实际通行，紧急观察须提供附件的媒体类型和指纹。管理人通过 `review` 写入 `observation,result,note`。访问过的经停点需有已接受的记录，所有紧急记录须被复核通过。调度员完成现场交接后可 `seal`。凭单的完整或部分结论来自交接结果，普通待跟进记录可继续在凭单列示。
+7. 变更产生个人通知，可用 `acknowledge` 提交 `delivery` 编号确认到达。确认通知与同意路线分开。
 
 ## 查询
 

@@ -1,10 +1,15 @@
 import {
-  findCase, principal, requireCondition, terminal,
+  findCase, isForked, principal, requireCondition, terminal,
 } from '../domain/model.js';
 import type { Case, Itinerary, Request, State } from '../domain/model.js';
 import { blockage } from '../routing/availability.js';
 import { plan } from '../routing/planner.js';
 import { broadcast, fingerprint, holders, include, receiptMaterial, requiredConfirmers, roleIs, send, verifyRevision } from './journal.js';
+import {
+  anyBranchStart, applyConfirmation, forkConfirmationsComplete,
+  holdFork, issueForkChecks,
+} from './forks.js';
+import type { ForkDraft } from './forks.js';
 
 function schedule(state: State, request: Request, exclude?: string) {
   const found = plan(state, request, state.lastAt, exclude);
@@ -44,12 +49,17 @@ export function hold(state: State, actor: string, request: Request, expiresIn: n
   return record;
 }
 
+export function holdForkPermit(state: State, actor: string, request: Request, expiresIn: number, drafts: ForkDraft[]): Case {
+  return holdFork(state, actor, request, expiresIn, drafts);
+}
+
 export function expire(state: State) {
   const changed = [];
   for (const record of state.cases) {
     const initial = record.phase;
     const pending = initial === 'held' && record.holdUntil <= state.lastAt;
-    const missed = initial === 'issued' && record.plan.start < state.lastAt;
+    const missed = initial === 'issued' &&
+      (isForked(record) ? anyBranchStart(record) : record.plan.start) < state.lastAt;
     if (!pending && !missed) continue;
     record.phase = 'expired';
     record.changedAt = state.lastAt;
@@ -66,6 +76,13 @@ export function confirm(state: State, actor: string, caseId: string, revision: n
   const record = findCase(state, caseId);
   verifyRevision(record, revision);
   requireCondition(record.phase === 'held', 'wrong-phase', '只有有效占位能确认', 409);
+  if (isForked(record)) {
+    const allowed = record.requiredConfirmers.includes(actor) ||
+      record.branches.some(branch => branch.requiredConfirmers.includes(actor));
+    requireCondition(allowed, 'actor-not-allowed', '本许可不需要你确认', 403);
+    applyConfirmation(state, actor, record);
+    return record;
+  }
   requireCondition(record.requiredConfirmers.includes(actor),
     'actor-not-allowed', '本版本不需要你确认', 403);
   if (!Object.hasOwn(record.confirmations, actor)) {
@@ -87,6 +104,21 @@ export function issue(state: State, actor: string, caseId: string, revision: num
   const record = findCase(state, caseId);
   verifyRevision(record, revision);
   requireCondition(record.phase === 'held', 'wrong-phase', '只有有效占位能签发', 409);
+  if (isForked(record)) {
+    requireCondition(forkConfirmationsComplete(record),
+      'missing-confirmation', '共同路段或分支路段尚未全部确认', 409);
+    issueForkChecks(state, record);
+    const body = receiptMaterial(record, state.lastAt, actor);
+    record.receipt = {
+      revision, digest: fingerprint(body), issuedAt: body.issuedAt, by: actor,
+      confirmedBy: body.confirmedBy,
+    };
+    record.phase = 'issued';
+    record.changedAt = state.lastAt;
+    include(state, actor, 'permit-issued', { receipt: record.receipt, branches: record.branches.map(branch => branch.id) }, record);
+    broadcast(state, record, 'permit-issued', record.receipt.digest);
+    return record;
+  }
   requireCondition(record.requiredConfirmers.every(id => Object.hasOwn(record.confirmations, id)),
     'missing-confirmation', '路段尚未全部确认', 409);
   requireCondition(record.plan.legs.every(leg => !blockage(state.closures, leg.reach, leg).length),
@@ -107,6 +139,8 @@ export function recover(state: State, actor: string, caseId: string, revision: n
   verifyRevision(record, revision);
   requireCondition(record.phase === 'suspended' || record.phase === 'held',
     'wrong-phase', '只可重排尚未开始的占位或封闭暂停申请', 409);
+  requireCondition(!isForked(record), 'fork-not-replanable',
+    '主备许可不能整条重排；请撤销后重新申请，或在出发时按现场记录选择可通行的分支', 409);
   const previous = { plan: record.plan, receipt: record.receipt, revision: record.revision };
   const itinerary = schedule(state, record.request, caseId);
   const oldHolders = holders(state, record);

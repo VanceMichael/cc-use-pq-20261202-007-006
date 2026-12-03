@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { findReach, ordinal, principal, requireCondition } from '../domain/model.js';
+import { findReach, isForked, ordinal, principal, requireCondition } from '../domain/model.js';
 import type { Case, Itinerary, State } from '../domain/model.js';
 
 export function fingerprint(value: unknown): string {
@@ -37,6 +37,17 @@ export function send(state: State, recipient: string, record: Case, kind: string
 }
 
 export function holders(state: State, record: Case) {
+  if (isForked(record)) {
+    const escorts = record.branches.map(branch =>
+      state.catalog.escorts.find(item => item.id === branch.plan.escort));
+    const people = new Set<string>([
+      record.request.owner,
+      ...record.requiredConfirmers,
+      ...record.branches.flatMap(branch => branch.requiredConfirmers),
+      ...escorts.flatMap(escort => escort?.principals ?? []),
+    ]);
+    return [...people].sort(ordinal);
+  }
   const escort = state.catalog.escorts.find(item => item.id === record.plan.escort);
   return [...new Set([
     record.request.owner, ...record.requiredConfirmers, ...escort?.principals ?? [],
@@ -70,9 +81,29 @@ export function acknowledge(state: State, actor: string, delivery: number) {
   return item;
 }
 
-export function receiptMaterial(record: Case, issuedAt: number, by: string) {
+export interface ReceiptMaterial {
+  case: string;
+  request: Case['request'];
+  revision: number;
+  issuedAt: number;
+  by: string;
+  plan: Case['plan'];
+  confirmedBy: string[];
+  confirmations: Record<string, number>;
+  branches?: Array<{
+    id: string;
+    condition: string;
+    primary: boolean;
+    plan: Case['plan'];
+    confirmedBy: string[];
+    confirmations: Record<string, number>;
+  }>;
+  selection?: Case['selection'];
+}
+
+export function receiptMaterial(record: Case, issuedAt: number, by: string): ReceiptMaterial {
   const confirmedBy = Object.keys(record.confirmations).sort(ordinal);
-  return {
+  const base: ReceiptMaterial = {
     case: record.request.id,
     request: record.request,
     revision: record.revision,
@@ -81,5 +112,18 @@ export function receiptMaterial(record: Case, issuedAt: number, by: string) {
     plan: record.plan,
     confirmedBy,
     confirmations: record.confirmations,
+  };
+  if (!isForked(record)) return base;
+  // 凭证固化签发时刻的两支承诺；事后选择不改变签发指纹，选择依据另存在 record.selection。
+  return {
+    ...base,
+    branches: record.branches.map(branch => ({
+      id: branch.id,
+      condition: branch.condition,
+      primary: branch.primary,
+      plan: branch.plan,
+      confirmedBy: Object.keys(branch.confirmations).sort(ordinal),
+      confirmations: branch.confirmations,
+    })),
   };
 }

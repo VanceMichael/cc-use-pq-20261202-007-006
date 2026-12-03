@@ -1,7 +1,7 @@
 import { id, int, readRequest } from '../domain/input.js';
-import { canRead, findCase, overlaps, principal, requireCondition } from '../domain/model.js';
+import { canRead, findCase, isForked, overlaps, principal, requireCondition } from '../domain/model.js';
 import type { Case, Interval, State } from '../domain/model.js';
-import { occupant, reserved } from '../routing/availability.js';
+import { chargedIntervals, occupant, reserved } from '../routing/availability.js';
 import { plan } from '../routing/planner.js';
 import { fingerprint } from '../workflow/journal.js';
 
@@ -69,6 +69,15 @@ export function queueView(state: State, actor: string, after: number, size: numb
       end: record.plan.end,
       holdsUntil: record.phase === 'held' ? record.holdUntil : null,
       openConfirmations: record.requiredConfirmers.filter(name => !Object.hasOwn(record.confirmations, name)),
+      branches: isForked(record) ? record.branches.map(branch => ({
+        id: branch.id, condition: branch.condition, primary: branch.primary,
+        status: branch.status, start: branch.plan.start, end: branch.plan.end,
+        escort: branch.plan.escort,
+        openConfirmations: branch.requiredConfirmers.filter(name =>
+          !Object.hasOwn(branch.confirmations, name)),
+        blockingClosures: branch.blockingClosures,
+      })) : null,
+      selection: record.selection ?? null,
     })),
   };
 }
@@ -102,6 +111,13 @@ function useOf(record: Case, reach: string, window: Interval, now: number): Use[
     return [];
   }
   if (!reserved(record, now)) return [];
+  if (isForked(record)) {
+    return chargedIntervals(record, reach).filter(part => overlaps(part, window))
+      .map(part => ({
+        ...part, id: record.request.id, people: record.request.party,
+        phase: record.phase, underway: false,
+      }));
+  }
   return record.plan.legs.slice(record.travel.cursor).flatMap(leg =>
     leg.reach === reach && overlaps(leg, window) ? [{
       start: leg.start, end: leg.end, id: record.request.id, people: record.request.party,

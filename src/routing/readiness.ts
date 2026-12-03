@@ -1,4 +1,4 @@
-import { findReach, ordinal, principal, requireCondition } from '../domain/model.js';
+import { findReach, isForked, ordinal, principal, requireCondition } from '../domain/model.js';
 import type { Case, Interval, Itinerary, State } from '../domain/model.js';
 import { blockage, escortLanes, openFor, reachCapacity } from './availability.js';
 import { plan } from './planner.js';
@@ -12,17 +12,42 @@ export interface ReadinessIssue {
 
 function unconfirmed(record: Case): ReadinessIssue[] {
   if (record.phase !== 'held') return [];
-  return record.requiredConfirmers.filter(keeper => !Object.hasOwn(record.confirmations, keeper))
+  const keepers = isForked(record)
+    ? [...new Set([...record.requiredConfirmers,
+      ...record.branches.flatMap(branch => branch.requiredConfirmers)])]
+    : record.requiredConfirmers;
+  const done = isForked(record)
+    ? new Set([...Object.keys(record.confirmations),
+      ...record.branches.flatMap(branch => Object.keys(branch.confirmations))])
+    : new Set(Object.keys(record.confirmations));
+  return keepers.filter(keeper => !done.has(keeper))
     .map(keeper => ({ type: 'pending-confirmation', references: [keeper],
       reach: null, at: record.holdUntil }));
 }
 
 function remaining(record: Case): Itinerary['legs'] {
+  if (isForked(record) && !record.selection) {
+    return record.branches.filter(branch => branch.status !== 'released')
+      .flatMap(branch => branch.plan.legs);
+  }
   return record.plan.legs.filter((_, i) => i >= record.travel.cursor && i !== record.travel.inside?.leg);
+}
+
+function branchClosureIssues(record: Case & { branches: NonNullable<Case['branches']> }): ReadinessIssue[] {
+  if (record.selection) return [];
+  return record.branches.filter(branch => branch.status !== 'released').flatMap(branch =>
+    branch.blockingClosures.map(closure => ({
+      type: 'closure' as const, reach: null, at: branch.plan.start,
+      references: [branch.id, closure],
+    })));
 }
 
 function scheduleRisks(state: State, record: Case): ReadinessIssue[] {
   const issues: ReadinessIssue[] = [];
+  if (isForked(record) && !record.selection) {
+    issues.push(...branchClosureIssues(record));
+    return issues;
+  }
   const legs = remaining(record);
   const now = state.lastAt;
   for (const leg of legs) {
@@ -50,6 +75,7 @@ function scheduleRisks(state: State, record: Case): ReadinessIssue[] {
 
 function escortRisk(state: State, record: Case): ReadinessIssue[] {
   if (!remaining(record).length || record.phase === 'active' || record.plan.start < state.lastAt) return [];
+  if (isForked(record) && !record.selection) return [];
   const escort = state.catalog.escorts.find(team => team.id === record.plan.escort)!;
   const lane = escortLanes(state, escort, record.plan, state.lastAt, record.request.id);
   if (lane.some(item => item.start <= record.plan.start && item.end >= record.plan.end)) return [];
@@ -73,6 +99,12 @@ function checkpoint(state: State, record: Case, window: Interval) {
     start: itinerary.start,
     end: itinerary.end,
     issues,
+    branches: isForked(record) ? record.branches.map(branch => ({
+      id: branch.id, condition: branch.condition, primary: branch.primary, status: branch.status,
+      start: branch.plan.start, end: branch.plan.end, escort: branch.plan.escort,
+      blockingClosures: branch.blockingClosures,
+    })) : null,
+    selection: record.selection ?? null,
   };
 }
 
@@ -90,7 +122,7 @@ export function readiness(state: State, actor: string, range: Interval, allowAlt
   if (allowAlternative) {
     for (const item of summary.filter(item => item.priority === 1 || item.priority === 2).slice(0, 8)) {
       const current = covered.find(record => record.request.id === item.id)!;
-      if (current.phase === 'active') continue;
+      if (current.phase === 'active' || isForked(current)) continue;
       const candidate = plan(state, current.request, state.lastAt, current.request.id);
       const same = candidate.plan?.start === current.plan.start && candidate.plan?.escort === current.plan.escort &&
         candidate.plan?.legs.map(leg => leg.reach).join('/') === current.plan.legs.map(leg => leg.reach).join('/');

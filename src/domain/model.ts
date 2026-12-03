@@ -96,6 +96,29 @@ export interface PermitReceipt {
   confirmedBy: string[];
 }
 
+export type BranchStatus = 'reserved' | 'released' | 'chosen';
+
+export interface BranchState {
+  id: string;
+  condition: string;
+  primary: boolean;
+  plan: Itinerary;
+  requiredConfirmers: string[];
+  confirmations: Record<string, Minute>;
+  blockingClosures: string[];
+  status: BranchStatus;
+}
+
+export interface Selection {
+  branch: string;
+  condition: string;
+  at: Minute;
+  by: string;
+  evidence: string;
+  reason: string;
+  notice?: string;
+}
+
 export interface Entry {
   leg: number;
   at: Minute;
@@ -131,6 +154,8 @@ export interface Case {
   travel: Travel;
   changedAt: Minute;
   endReason?: string;
+  branches?: BranchState[];
+  selection?: Selection;
 }
 
 export interface Delivery {
@@ -224,6 +249,11 @@ export function canRead(record: Case, catalog: Catalog, actor: string) {
   const who = principal(catalog, actor);
   if (who.role === 'dispatcher' || record.request.owner === actor) return true;
   if (record.requiredConfirmers.includes(actor)) return true;
+  if (isForked(record)) {
+    if (record.branches.some(branch => branch.requiredConfirmers.includes(actor))) return true;
+    return record.branches.some(branch =>
+      catalog.escorts.find(item => item.id === branch.plan.escort)?.principals.includes(actor) === true);
+  }
   const escort = catalog.escorts.find(item => item.id === record.plan.escort);
   return escort?.principals.includes(actor) === true;
 }
@@ -232,4 +262,29 @@ export function getClosure(state: State, id: string) {
   const row = state.closures.find(item => item.id === id);
   requireCondition(row, 'missing-closure', '找不到该封闭通知', 404);
   return row;
+}
+
+export function isForked(record: Case): record is Case & { branches: BranchState[] } {
+  return record.branches !== undefined && record.branches.length > 0;
+}
+
+export function findBranch(record: Case, branchId: string): BranchState {
+  const branch = record.branches?.find(item => item.id === branchId);
+  requireCondition(branch, 'missing-branch', '该许可没有这个分支', 404);
+  return branch;
+}
+
+export function liveBranches(record: Case & { branches: BranchState[] }): BranchState[] {
+  return record.branches.filter(branch => branch.status === 'reserved' || branch.status === 'chosen');
+}
+
+export function mergeIntervals(parts: Interval[]): Interval[] {
+  const ordered = [...parts].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Interval[] = [];
+  for (const part of ordered) {
+    const last = merged.at(-1);
+    if (last && part.start <= last.end) last.end = Math.max(last.end, part.end);
+    else merged.push({ start: part.start, end: part.end });
+  }
+  return merged;
 }

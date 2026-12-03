@@ -62,6 +62,58 @@ try {
   assert.equal(document.closeout.outcome,'complete');
   assert.equal(verifyCompletion(document).valid,true);
   console.log('完成临时封闭后的重新许可、替代路线实地交接和封存凭单离线核验。');
+
+  // 主备许可：预先签发两支承诺，出发时凭现场记录选择可通行的一支。
+  const forkRequest = {...request(), id:'ForkSurvey', earliest:70, deadline:180};
+  const heldFork = await invoke<Case>('holdFork','CrewA',58,{
+    request:forkRequest, expiresIn:12,
+    branches:[
+      {id:'dry', condition:'clear', via:['Stone']},
+      {id:'wet', condition:'waterlogged', via:['Bypass']},
+    ],
+  });
+  assert.deepEqual(heldFork.branches!.map(branch => branch.plan.legs.map(leg => leg.reach)),
+    [['Main','StoneBank'],['Alternate','BypassBank']]);
+  const forkRef = {case:'ForkSurvey', revision:heldFork.revision};
+  for (const keeper of ['KeeperA','KeeperB','KeeperC']) {
+    await invoke('confirm',keeper,59,forkRef);
+  }
+  const issuedFork = await invoke<Case>('issue','Dispatch',60,forkRef);
+  assert.ok(issuedFork.receipt);
+  await invoke('announce','KeeperA',61,{id:'ForkRain',reach:'Main',start:68,end:78,reason:'沿渠积水改走高堤'});
+  // 单分岔通知不暂停整单，只是阻断 dry 分支
+  const clock = await invoke<{at:number}>('tick','Dispatch',62,{});
+  assert.equal(clock.at,62);
+  const beforeSelect = await (await fetch(base + '/cases/ForkSurvey', {headers:{'x-survey-actor':'Dispatch'}})).json();
+  assert.equal(beforeSelect.record.phase,'issued');
+  assert.deepEqual(beforeSelect.record.branches.find((b:{id:string})=>b.id==='dry').blockingClosures,['ForkRain']);
+  // 无通知依据不能选 wet
+  let rejected = await fetch(base + '/commands',{
+    method:'POST',headers:{'content-type':'application/json','x-survey-actor':'Dispatch'},
+    body:JSON.stringify({operation:'select',actor:'Dispatch',at:63,key:'bad-select',
+      input:{...forkRef,branch:'wet',evidence:'a'.repeat(64),reason:'试选'}}),
+  });
+  assert.equal(rejected.status,409);
+  const chosen = await invoke<Case>('select','Dispatch',64,{
+    ...forkRef, branch:'wet', evidence:'a'.repeat(64), reason:'现场积水记录', notice:'ForkRain',
+  });
+  assert.equal(chosen.selection!.branch,'wet');
+  assert.deepEqual(chosen.plan.legs.map(leg => leg.reach),['Alternate','BypassBank']);
+  // 反向重复选择被拒绝
+  rejected = await fetch(base + '/commands',{
+    method:'POST',headers:{'content-type':'application/json','x-survey-actor':'Dispatch'},
+    body:JSON.stringify({operation:'select',actor:'Dispatch',at:65,key:'reverse-select',
+      input:{...forkRef,branch:'dry',evidence:'a'.repeat(64),reason:'改主意'}}),
+  });
+  assert.equal(rejected.status,409);
+  const forkReceipt = {...forkRef, digest:chosen.receipt!.digest};
+  await invoke('checkIn','GuideA',chosen.plan.start,forkReceipt);
+  for (const [leg, edge] of chosen.plan.legs.entries()) {
+    await invoke('enter','GuideA',edge.start,{...forkReceipt,leg});
+    await invoke('leave','GuideA',edge.end,{...forkReceipt,leg});
+  }
+  await invoke('finish','GuideA',chosen.plan.end,{...forkReceipt,disposition:'normal'});
+  console.log('完成主备许可的双支签发、单分岔通知隔离、现场选择兑现与反向选择拦截。');
 } finally {
   lines.close();
   child.kill('SIGTERM');

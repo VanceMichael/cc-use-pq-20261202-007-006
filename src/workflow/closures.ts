@@ -1,5 +1,6 @@
-import { findReach, getClosure, live, overlaps, ordinal, principal, requireCondition } from '../domain/model.js';
-import type { Case, Closure, Interval, State } from '../domain/model.js';
+import { findReach, getClosure, isForked, live, overlaps, ordinal, principal, requireCondition } from '../domain/model.js';
+import type { BranchState, Case, Closure, Interval, Leg, State } from '../domain/model.js';
+import { sharedReaches } from '../routing/availability.js';
 import { broadcast, include } from './journal.js';
 
 function permitted(state: State, actor: string, reach: string) {
@@ -16,6 +17,49 @@ function intersects(record: Case, notice: Closure, now: number) {
   });
 }
 
+function legIntersects(leg: Leg, notice: Closure) {
+  return leg.reach === notice.reach && overlaps(leg, notice);
+}
+
+/**
+ * 主备许可的封闭影响：
+ * - 只命中一个分岔专属角落时，仅阻断该分支，另一支仍可选择，整单不暂停；
+ * - 命中共用路段或全部有效分支时，整单暂停；
+ * - 已在现场的队伍保留出入记录。
+ */
+function applyForkImpact(state: State, record: Case & { branches: BranchState[] }, notice: Closure, actor: string) {
+  const shared = new Set(sharedReaches(record));
+  const impactedBranches: string[] = [];
+  let sharedHit = false;
+  for (const branch of record.branches) {
+    if (branch.status === 'released') continue;
+    const hits = branch.plan.legs.filter(leg => legIntersects(leg, notice));
+    if (!hits.length) continue;
+    impactedBranches.push(branch.id);
+    if (hits.some(leg => shared.has(leg.reach))) sharedHit = true;
+    if (!branch.blockingClosures.includes(notice.id)) {
+      branch.blockingClosures.push(notice.id);
+      branch.blockingClosures.sort(ordinal);
+    }
+  }
+  if (!impactedBranches.length) return null;
+  const reserved = record.branches.filter(branch => branch.status !== 'released');
+  const allBlocked = reserved.every(branch => branch.blockingClosures.length > 0);
+  const suspendWhole = record.phase !== 'active' && (sharedHit || allBlocked);
+  if (suspendWhole) record.phase = 'suspended';
+  if (!record.suspensions.includes(notice.id)) {
+    record.suspensions.push(notice.id);
+    record.suspensions.sort(ordinal);
+  }
+  record.changedAt = state.lastAt;
+  include(state, actor, 'closure-affects-case', {
+    closure: notice.id, branches: impactedBranches, sharedHit, suspended: suspendWhole,
+  }, record);
+  broadcast(state, record, 'closure-announced',
+    notice.id + ' ' + notice.reason + '（影响分支：' + impactedBranches.join('、') + '）');
+  return { impactedBranches, suspended: suspendWhole };
+}
+
 export function announce(state: State, actor: string, id: string, reach: string, window: Interval, reason: string) {
   permitted(state, actor, reach);
   requireCondition(window.start >= state.lastAt, 'retroactive-closure', '封闭起点不能早于公告', 409);
@@ -25,7 +69,17 @@ export function announce(state: State, actor: string, id: string, reach: string,
   state.closures.push(notice);
   const impacts = [];
   for (const record of state.cases) {
-    if (!(live.has(record.phase) || record.phase === 'suspended') || !intersects(record, notice, state.lastAt)) continue;
+    if (!(live.has(record.phase) || record.phase === 'suspended')) continue;
+    if (isForked(record)) {
+      const forkImpact = applyForkImpact(state, record, notice, actor);
+      if (!forkImpact) continue;
+      impacts.push({
+        case: record.request.id, phase: record.phase, inside: record.travel.inside !== undefined,
+        branches: forkImpact.impactedBranches, suspended: forkImpact.suspended,
+      });
+      continue;
+    }
+    if (!intersects(record, notice, state.lastAt)) continue;
     if (record.phase !== 'active') record.phase = 'suspended';
     record.suspensions.push(id);
     record.suspensions.sort(ordinal);
@@ -46,6 +100,20 @@ export function lift(state: State, actor: string, id: string) {
   notice.liftedBy = actor;
   const impacted = [];
   for (const record of state.cases) {
+    if (isForked(record)) {
+      const branchHits = record.branches.filter(branch => branch.blockingClosures.includes(id))
+        .map(branch => branch.id);
+      if (!branchHits.length && !record.suspensions.includes(id)) continue;
+      for (const branch of record.branches) {
+        branch.blockingClosures = branch.blockingClosures.filter(value => value !== id);
+      }
+      record.suspensions = record.suspensions.filter(value => value !== id);
+      record.changedAt = state.lastAt;
+      impacted.push(record.request.id);
+      include(state, actor, 'closure-affect-lifted', { closure: id, branches: branchHits }, record);
+      broadcast(state, record, 'closure-lifted', id + ' 已解除，分支封闭标记已清除');
+      continue;
+    }
     if (!record.suspensions.includes(id)) continue;
     record.suspensions = record.suspensions.filter(value => value !== id);
     record.changedAt = state.lastAt;

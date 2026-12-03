@@ -1,5 +1,5 @@
 import {
-  findCase, findReach, overlaps, pointIn, principal, requireCondition,
+  findCase, findReach, isForked, overlaps, pointIn, principal, requireCondition,
 } from '../domain/model.js';
 import type { Case, Leg, State } from '../domain/model.js';
 import { actualPeople, blockage, openFor } from '../routing/availability.js';
@@ -37,6 +37,8 @@ export function checkIn(state: State, actor: string, caseId: string, revision: n
   escortFor(state, actor, record);
   requireCondition(record.phase === 'issued' && record.receipt?.digest === digest,
     'wrong-receipt', '该版本的签发凭证不可用于签到', 409);
+  requireCondition(!isForked(record) || record.selection,
+    'branch-not-chosen', '主备许可须先凭现场记录选定分支，再办理签到', 409);
   requireCondition(state.lastAt === record.plan.start, 'outside-checkin', '请在计划开始分钟签到', 409);
   requireCondition(!existingAt(state, record.plan.escort, caseId),
     'escort-still-in-field', '引导组上一趟踏勘尚未交接', 409);

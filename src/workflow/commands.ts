@@ -5,7 +5,8 @@ import { readObservation } from '../domain/evidence.js';
 import { registerObservation, reviewObservation, sealDossier } from './dossier.js';
 import { acknowledge } from './journal.js';
 import { announce, lift } from './closures.js';
-import { cancel, confirm, expire, hold, issue, recover } from './permits.js';
+import { cancel, confirm, expire, hold, holdForkPermit, issue, recover } from './permits.js';
+import { readForks, readSelection, select as selectBranch } from './forks.js';
 import { checkIn, enter, finish, leave } from './fieldwork.js';
 
 interface Shape {
@@ -45,6 +46,15 @@ const operations: Record<string, Handler> = {
   hold(state, actor, data) {
     fields(data, ['request', 'expiresIn'], 'input');
     return hold(state, actor, readRequest(data.request, state.catalog, actor), int(data.expiresIn, 'expiresIn', 1, 45));
+  },
+  holdFork(state, actor, data) {
+    fields(data, ['request', 'expiresIn', 'branches'], 'input');
+    const drafts = readForks(data, state);
+    return holdForkPermit(state, actor, readRequest(data.request, state.catalog, actor),
+      int(data.expiresIn, 'expiresIn', 1, 45), drafts);
+  },
+  select(state, actor, data) {
+    return selectBranch(state, actor, readSelection(data));
   },
   confirm(state, actor, data) {
     return confirm(state, actor, ...permitInput(data));

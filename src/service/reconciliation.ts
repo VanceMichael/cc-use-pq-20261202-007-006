@@ -1,5 +1,5 @@
 import { id, int } from '../domain/input.js';
-import { canRead, findCase, findReach, overlaps, ordinal, principal, requireCondition } from '../domain/model.js';
+import { canRead, findCase, findReach, isForked, overlaps, ordinal, principal, requireCondition } from '../domain/model.js';
 import type { Case, Interval, State } from '../domain/model.js';
 import { blockage } from '../routing/availability.js';
 import { fingerprint } from '../workflow/journal.js';
@@ -13,10 +13,8 @@ function visibility(state: State, record: Case, actor: string) {
   return () => true;
 }
 
-export function fieldPacket(state: State, actor: string, caseRef: unknown) {
-  const record = findCase(state, id(caseRef, 'case'));
-  const scope = visibility(state, record, actor);
-  const legs = record.plan.legs.flatMap((leg, index) => {
+function legRows(state: State, record: Case, legs: Case['plan']['legs'], scope: (reach: string) => boolean) {
+  return legs.flatMap((leg, index) => {
     if (!scope(leg.reach)) return [];
     const blockers = blockage(state.closures, leg.reach, leg).map(({ id, reason, start, end }) =>
       ({ id, reason, start, end }));
@@ -32,6 +30,20 @@ export function fieldPacket(state: State, actor: string, caseRef: unknown) {
       crossed: crossed ?? null,
     }];
   });
+}
+
+export function fieldPacket(state: State, actor: string, caseRef: unknown) {
+  const record = findCase(state, id(caseRef, 'case'));
+  const scope = visibility(state, record, actor);
+  const legs = legRows(state, record, record.plan.legs, scope);
+  const branches = isForked(record) ? record.branches.map(branch => ({
+    id: branch.id,
+    condition: branch.condition,
+    primary: branch.primary,
+    status: branch.status,
+    blockingClosures: branch.blockingClosures,
+    legs: legRows(state, record, branch.plan.legs, scope),
+  })) : null;
   const content = {
     case: record.request.id,
     version: state.version,
@@ -44,6 +56,8 @@ export function fieldPacket(state: State, actor: string, caseRef: unknown) {
     escort: record.plan.escort,
     permitDigest: record.receipt?.digest ?? null,
     legs,
+    branches,
+    selection: record.selection ?? null,
   };
   return { ...content, packetDigest: fingerprint(content) };
 }
